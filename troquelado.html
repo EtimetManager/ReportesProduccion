@@ -503,7 +503,7 @@ function revisar(r) {
   if (r.setupIni && r.horaIni && minutos(r.setupIni, r.horaIni) > 720) c.push(["warn", "La hora de inicio es antes del inicio del set up. Revisa las horas."]);
   if (r.min && r.paro > r.min) c.push(["bad", `Los tiempos improductivos (${fmt(r.paro)} min) superan el tiempo trabajado (${fmt(r.min)} min).`, "horas"]);
   if (r.min > num(r.turno) * 60) c.push(["warn", `El tiempo trabajado (${fmt(r.min)} min) es mayor que un turno de ${r.turno} h.`]);
-  if (!r.velocidad) c.push(["warn", "Falta la velocidad real."]);
+  if (!r.velocidad) c.push(["bad", "Falta la velocidad real (m/min). Sin velocidad no se puede guardar."]);
   if (!r.metros) c.push(["warn", "Escribe el total de metros en TOTALES."]);
   // Tiempos improductivos: solo minutos enteros (ej. 30, no 0,5 ni 1:30) y ninguno mayor que el tiempo trabajado.
   const tiemposRaros = [...document.querySelectorAll("#causasTiempo input")].filter(i => i.value.trim() !== "" && !/^\d+$/.test(i.value.trim()));
