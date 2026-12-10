@@ -115,6 +115,15 @@ button.borrar { border-color: var(--bad); color: var(--bad); }
 button.borrar.confirmar { background: var(--bad); color: var(--sheet); }
 input[readonly] { background: var(--head); color: var(--ink); cursor: default; }
 .footer { display: flex; gap: 10px; justify-content: flex-end; align-items: center; flex-wrap: wrap; } .footer a { color: var(--muted); }
+/* v21: recordatorio de hoja limpia y casillas del balance que faltan */
+.recordatorio { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: grid; place-items: center; z-index: 20; padding: 16px; }
+.recordatorio .caja { background: var(--sheet); border: 3px solid var(--warn); border-radius: 10px; max-width: 560px; padding: 22px 24px; display: grid; gap: 12px; box-shadow: 0 8px 30px rgba(0,0,0,.3); }
+.recordatorio h2 { margin: 0; font-family: var(--f-display); color: var(--warn); font-size: 1.5rem; }
+.recordatorio p { margin: 0; font-size: 1.02rem; }
+.recordatorio .hay { background: var(--bad-soft); color: var(--bad); border-left: 4px solid var(--bad); padding: 8px 10px; font-weight: 600; }
+.recordatorio .botones { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+.recordatorio button.borrar { background: var(--bad); color: var(--sheet); font-size: 1.02rem; padding: 10px 18px; }
+.intento input.falta { outline: 2px solid var(--bad); outline-offset: -2px; background: var(--bad-soft); }
 </style>
 </head>
 <body>
@@ -265,6 +274,18 @@ input[readonly] { background: var(--head); color: var(--ink); cursor: default; }
   </section>
   </div>
 </div>
+<div class="recordatorio" id="recordatorio" hidden role="dialog" aria-modal="true" aria-labelledby="recTit">
+  <div class="caja">
+    <h2 id="recTit">Antes de llenar tu reporte</h2>
+    <p>Cada operador llena <b>su propio reporte en una hoja limpia</b>. Si la hoja tiene datos de otro compañero, <b>bórralos antes de empezar</b> para que no se mezcle información.</p>
+    <p class="hay" id="recHay" hidden></p>
+    <div class="botones">
+      <button type="button" id="recSeguir" hidden>Es mi reporte, quiero continuar</button>
+      <button type="button" class="borrar" id="recBorrar" hidden>Borrar todo y empezar mi reporte</button>
+      <button type="button" class="primary" id="recOk" hidden>Entendido</button>
+    </div>
+  </div>
+</div>
 <div class="toast" id="toast" hidden></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
@@ -279,9 +300,9 @@ const CAT = window.CATALOGOS || { ops: {}, operadores: [] };
 const TIEMPOS = ["Cambio de trabajo","Cambio de anilox","Falla de montaje","Daño de cyrel","Cambio rollos madre","Capacitaciones","Igualación de tintas","Cambio de raclas","Limpieza de máquina","Mantenimiento","Cambio rollos hijos","Cambio de turno","Limpieza de cyrel","Falla de tintas","Cambio troqueles","Falta de material","Aprob. Calidad","Alimentación"];
 // Pantalla: las 18 de la hoja y una 4.ª fila con Paradas no programadas y Llenado de datos. Esas dos no tienen
 // columna en BASE IMPRESION: van en las columnas BO y BP del Excel general (antes de ARCHIVO) y suman al total.
-const EXTRA_T = ["Paradas no programadas", "Llenado de datos", "Cortes de luz", "Corte de núcleos"]; // índices TIEMPOS.length + k en la REJILLA
-const ETIQUETA = {};
-const REJILLA = [0, 1, 2].map(f => [0, 1, 2, 3, 4, 5].map(c => f * 6 + c)).concat([[18, 19, 20, 21, -1, -1]]);
+const EXTRA_T = ["Paradas no programadas", "Llenado de datos", "Cortes de luz", "Corte de núcleos", "Pruebas de impresión", "Calibración de troquel"]; // índices TIEMPOS.length + k en la REJILLA
+const ETIQUETA = { 2: "Montaje" }; // v21: en BASE sigue siendo "Falla de montaje" (columna Z)
+const REJILLA = [0, 1, 2].map(f => [0, 1, 2, 3, 4, 5].map(c => f * 6 + c)).concat([[18, 19, 20, 21, 22, 23]]);
 const nombreTiempo = i => ETIQUETA[i] || TIEMPOS[i] || EXTRA_T[i - TIEMPOS.length];
 const EN_HOJA = new Set(REJILLA.flat().filter(i => i >= 0 && i < TIEMPOS.length));
 // Columnas AP..BE, mismo orden de lectura que la hoja.
@@ -419,6 +440,19 @@ function minutos(ini, fin) {
   if (m < 0) m += 1440; // turno de noche que pasa la medianoche
   return m;
 }
+// v21: Balance. Recibido, Producido, Desperdicio y Sobrante son obligatorios (si es cero se escribe 0).
+// Si el Total queda vacío se calcula solo: Producido + Desperdicio + Sobrante. Así el balance nunca queda vacío.
+const BAL_CAMPOS = [["balRec", "Recibido"], ["balProd", "Producido"], ["balDesp", "Desperdicio"], ["sobrante", "Sobrante"]];
+function leerBalance() {
+  const txt = id => $(id).value.trim();
+  const vacios = BAL_CAMPOS.filter(([id]) => txt(id) === "").map(([, t]) => t);
+  BAL_CAMPOS.forEach(([id]) => $(id).classList.toggle("falta", txt(id) === ""));
+  const rec = num(txt("balRec")), prod = num(txt("balProd")), desp = num(txt("balDesp")), sob = num(txt("sobrante"));
+  const auto = txt("balTot") === "";
+  const tot = auto ? prod + desp + sob : num(txt("balTot"));
+  $("balTot").placeholder = auto && (prod || desp || sob) ? fmt(tot) + " auto" : "";
+  return { rec, prod, desp, tot, auto, vacios, txt: { rec: txt("balRec"), prod: txt("balProd"), desp: txt("balDesp"), sob: txt("sobrante"), tot: txt("balTot") } };
+}
 function leer() {
   const [jornada, turno] = $("turno").value.split("|");
   const r = {
@@ -430,7 +464,7 @@ function leer() {
     scrapM: SCRAP.map((_, i) => num($("sm" + i).value)),
     madres: [], hijos: [], sobrante: num($("sobrante").value),
     // Balance: lo escribe el operador (no se calcula solo).
-    bal: { rec: num($("balRec").value), prod: num($("balProd").value), desp: num($("balDesp").value), tot: num($("balTot").value) }, devolucion: $("devolucion").value.trim(),
+    bal: leerBalance(), devolucion: $("devolucion").value.trim(),
     monitoreo: [], obs: $("obs").value.trim()
   };
   for (let i = 0; i < filasProd; i++) { const cod = $("bc" + i).value.trim(), m = num($("bm" + i).value); if (cod || m) r.madres.push({ cod, m }); }
@@ -477,8 +511,11 @@ function revisar(r) {
     const dif = r.bal.rec - r.bal.tot, pct = Math.abs(dif) / r.bal.rec;
     if (pct > 0.05) c.push(["bad", `El balance no cuadra: recibido ${fmt(r.bal.rec)} m y total ${fmt(r.bal.tot)} m (${(pct * 100).toFixed(1)} % de diferencia).`, "balance"]);
     else if (pct > 0.02) c.push(["warn", `El balance tiene una diferencia de ${fmt(dif)} m (${(pct * 100).toFixed(1)} %).`]);
-  } else c.push(["warn", "Escribe Recibido y Total en el balance."]);
-  if (!c.length) c.push(["ok", "Todo listo para guardar."]);
+  }
+  // v21: sin el balance completo no se puede guardar (el Total se calcula solo si queda vacío).
+  if (r.bal.vacios.length) c.push(["bad", `Completa el balance: falta ${r.bal.vacios.join(", ")}. Si es cero, escribe 0.`]);
+  else if (r.bal.auto) c.push(["ok", `Total del balance calculado solo: ${fmt(r.bal.tot)} m (Producido + Desperdicio + Sobrante).`]);
+  if (!c.some(([k]) => k !== "ok")) c.push(["ok", "Todo listo para guardar."]);
   return c;
 }
 
@@ -490,7 +527,7 @@ function recalc() {
   document.querySelectorAll("#causasTiempo input, #causasScrap input").forEach(i => i.classList.toggle("has", num(i.value) > 0));
   const pct = r.bal.rec ? Math.abs(r.bal.rec - r.bal.tot) / r.bal.rec : 1;
   const p = $("balPill");
-  if (!r.bal.rec || !r.bal.tot) { p.className = "pill warn"; p.textContent = "Falta llenar"; }
+  if (r.bal.vacios.length || !r.bal.rec) { p.className = "pill warn"; p.textContent = "Falta llenar"; }
   else if (pct <= 0.02) { p.className = "pill ok"; p.textContent = "Cuadra"; }
   else if (pct <= 0.05) { p.className = "pill warn"; p.textContent = "Revisar"; }
   else { p.className = "pill bad"; p.textContent = "No cuadra"; }
@@ -514,10 +551,12 @@ function filaExcel(r) {
     ...r.scrapM, // AP..BE
     r.scrap, P, obs, // BF total scrap, BG tiempo real, BH observaciones
     "", "", "", "", "", "", // BI..BN: indicadores que calcula el script
-    r.extra[0] || "", r.extra[1] || "", r.extra[2] || "", r.extra[3] || "" // BO paradas no programadas, BP llenado de datos, BQ cortes de luz, BR corte de núcleos (min)
+    r.extra[0] || "", r.extra[1] || "", r.extra[2] || "", r.extra[3] || "", // BO paradas no programadas, BP llenado de datos, BQ cortes de luz, BR corte de núcleos (min)
+    r.extra[4] || "", r.extra[5] || "", // v21: BS pruebas de impresión, BT calibración de troquel (min)
+    r.bal.rec, r.bal.prod, r.bal.desp, r.sobrante, r.bal.tot // v21: BU..BY balance (m)
   ];
 }
-const COLS = 70; // A..BR
+const COLS = 77; // A..BY
 
 // ---------- guardar ----------
 function guardados() { return store.get("etimet.impr.reportes", []); }
@@ -537,6 +576,7 @@ $("frm").addEventListener("submit", e => {
   e.preventDefault();
   const r = leer();
   const malos = revisar(r).filter(([k, , area]) => k === "bad" && !area);
+  document.body.classList.add("intento");
   if (malos.length) { toast("Corrige los puntos en rojo antes de guardar."); $("checks").scrollIntoView({ block: "center" }); return; }
   r.guardado = new Date().toISOString();
   const g = guardados(); g.push(r);
@@ -547,6 +587,8 @@ $("frm").addEventListener("submit", e => {
   $("listoTxt").textContent = `La OP ${r.op} (${r.des || "sin descripción"}) quedó guardada a las ${new Date().toTimeString().slice(0, 5)}.`;
   $("listo").hidden = false; $("frm").hidden = true; scrollTo(0, 0);
 });
+// v21: al pulsar Guardar se marcan en rojo las casillas del balance que faltan.
+$("btnGuardar").addEventListener("click", () => document.body.classList.add("intento"));
 $("btnOtro").onclick = () => { $("listo").hidden = true; $("frm").hidden = false; };
 
 // Envío: el reporte va dentro de un Microsoft Forms prellenado; el operador solo pulsa Enviar.
@@ -620,7 +662,9 @@ function setVals(v) {
   const turno = v.jornada && v.turno ? `${v.jornada}|${v.turno}` : (v.turnoSel || "");
   ["fecha","maquina","operador","op","des","velocidad","medida","setupIni","setupFin","horaIni","horaFin","sobrante","devolucion","obs"].forEach(k => { $(k).value = v[k] ?? ""; if ($(k).tagName === "SELECT" && $(k).selectedIndex < 0) $(k).selectedIndex = 0; });
   $("turno").value = turno; if ($("turno").selectedIndex < 0) $("turno").selectedIndex = 0;
-  [["balRec", "rec"], ["balProd", "prod"], ["balDesp", "desp"], ["balTot", "tot"]].forEach(([id, k]) => { $(id).value = v.bal?.[k] || ""; });
+  [["balRec", "rec"], ["balProd", "prod"], ["balDesp", "desp"], ["balTot", "tot"]].forEach(([id, k]) => { $(id).value = v.bal?.txt ? v.bal.txt[k] ?? "" : (v.bal?.[k] || ""); });
+  if (v.bal?.txt) $("sobrante").value = v.bal.txt.sob ?? "";
+  document.body.classList.remove("intento");
   TIEMPOS.forEach((_, i) => { if (EN_HOJA.has(i)) $("t" + i).value = v.tiempos?.[i] || ""; });
   EXTRA_T.forEach((_, k) => { $("t" + (TIEMPOS.length + k)).value = v.extra?.[k] || ""; });
   $("totRollos").value = v.rollos || ""; $("totMetros").value = v.metros || "";
@@ -690,6 +734,43 @@ $("frm").addEventListener("keydown", e => {
 setVals({ ...(store.get("etimet.impr.borrador", null) || {}), fecha: hoy() });
 pintarGuardados();
 vista();
+
+// v21: recordatorio de hoja limpia. Sale al abrir la pantalla y cuando se vuelve a usar después de 60 min sin tocarla,
+// para que nadie siga llenando el reporte a medias de otro compañero.
+const MIN_SIN_USO = 60;
+function datosEnHoja() {
+  const r = leer();
+  const partes = [];
+  if (r.operador) partes.push("operador " + (nombreOper.get(r.operador) || r.operador));
+  if (r.op) partes.push("OP " + r.op);
+  if (r.horaIni) partes.push("hora de inicio " + r.horaIni);
+  const algoMas = r.setupIni || r.horaFin || r.velocidad || r.metros || r.rollos || r.obs || r.paro || r.scrap || r.monitoreo.length ||
+    r.madres.length || r.hijos.some(h => h.m) || Object.values(r.bal.txt).some(Boolean);
+  if (!partes.length && algoMas) partes.push("casillas ya llenas");
+  return partes;
+}
+function mostrarRecordatorio() {
+  const partes = datosEnHoja(), hay = partes.length > 0;
+  $("recHay").hidden = !hay;
+  $("recHay").textContent = hay ? "Esta hoja ya tiene datos: " + partes.join(" · ") + ". Si no son tuyos, pulsa Borrar todo." : "";
+  $("recBorrar").hidden = $("recSeguir").hidden = !hay;
+  $("recOk").hidden = hay;
+  $("recordatorio").hidden = false;
+  (hay ? $("recBorrar") : $("recOk")).focus();
+}
+const cerrarRecordatorio = () => { $("recordatorio").hidden = true; ultimoUso = Date.now(); };
+$("recOk").onclick = $("recSeguir").onclick = cerrarRecordatorio;
+$("recBorrar").onclick = () => {
+  setVals({ fecha: hoy() });
+  $("listo").hidden = true; $("frm").hidden = false; scrollTo(0, 0);
+  cerrarRecordatorio(); toast("Hoja en blanco. Ya puedes llenar tu reporte.");
+};
+let ultimoUso = Date.now();
+["pointerdown", "keydown"].forEach(ev => document.addEventListener(ev, () => {
+  if ($("recordatorio").hidden && location.hash !== "#asistente" && Date.now() - ultimoUso > MIN_SIN_USO * 60000) mostrarRecordatorio();
+  else if ($("recordatorio").hidden) ultimoUso = Date.now();
+}, true));
+if (location.hash !== "#asistente") mostrarRecordatorio();
 })();
 </script>
 </body>
