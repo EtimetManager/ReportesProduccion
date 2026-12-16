@@ -490,6 +490,14 @@ function leer() {
   return r;
 }
 
+// Velocidad estándar por máquina (m/min): percentil 80 de los reportes reales (dic-2026). Por validar con el jefe de producción.
+const VEL_EST = { "WEIGANG": 30, "DEPAI": 45, "SPRINT": 40, "MARK ANDY": 32, "IMPRESORA ROLLOS TERMICOS": 48,
+  "TR 1": 40, "TR 2": 43, "TR 3": 36, "TR 4": 40, "TR PLANA 1": 16, "TR PLANA 2": 20, "TR LASER": 30,
+  "REBOBINADORA 1": 55, "REBOBINADORA 2": 50, "REBOBINADORA ROLLOS TERMICOS 1": 98, "REBOBINADORA ROLLOS TERMICOS 2": 100,
+  "CORTADORA 1": 90, "CORTADORA 2": 168, "CORTADORA TERMOENCOGIBLE": 50, "FORMADORA TERMOENCOGIBLE": 90 };
+const VEL_TOPE = 2;            // no deja guardar si la velocidad pasa de 2 veces la estándar
+const VEL_TOPE_SIN_DATO = 300; // máquinas sin estándar (DIGITAL, EMPACADORA)
+
 function revisar(r) {
   const c = [];
   const falta = [["fecha", "la fecha"], ["maquina", "la máquina"], ["operador", "el operador"], ["op", "la OP"], ["horaIni", "la hora de inicio"], ["horaFin", "la hora de fin"]].filter(([k]) => !r[k]).map(([, t]) => t);
@@ -504,6 +512,13 @@ function revisar(r) {
   if (r.min && r.paro > r.min) c.push(["bad", `Los tiempos improductivos (${fmt(r.paro)} min) superan el tiempo trabajado (${fmt(r.min)} min).`, "horas"]);
   if (r.min > num(r.turno) * 60) c.push(["warn", `El tiempo trabajado (${fmt(r.min)} min) es mayor que un turno de ${r.turno} h.`]);
   if (!r.velocidad) c.push(["bad", "Falta la velocidad real (m/min). Sin velocidad no se puede guardar."]);
+  // v22: velocidad coherente por máquina. VEL_EST = velocidad estándar (P80 histórico, m/min).
+  const est = VEL_EST[r.maquina], tope = est ? Math.round(est * VEL_TOPE) : VEL_TOPE_SIN_DATO;
+  if (r.velocidad > tope) c.push(["bad", `La velocidad ${fmt(r.velocidad)} m/min no es posible${r.maquina ? " en " + r.maquina : ""}: el máximo es ${tope} m/min. Revisa que no hayas escrito un número de más.`]);
+  else if (est && r.velocidad > est * 1.3) c.push(["warn", `La velocidad ${fmt(r.velocidad)} m/min es alta para ${r.maquina} (normal hasta ${est} m/min). Confirma que es correcta.`]);
+  else if (est && r.velocidad && r.velocidad < est * 0.2) c.push(["warn", `La velocidad ${fmt(r.velocidad)} m/min es muy baja para ${r.maquina} (normal ${est} m/min). Confirma que es correcta.`]);
+  const prodMin = r.min - r.paro;
+  if (r.metros && r.velocidad && prodMin > 0 && r.metros > r.velocidad * prodMin * 1.2) c.push(["warn", `Los metros (${fmt(r.metros)} m) son más de lo que da la velocidad por el tiempo productivo (${fmt(r.velocidad)} × ${fmt(prodMin)} min = ${fmt(r.velocidad * prodMin)} m). Revisa la velocidad o los metros.`]);
   if (!r.metros) c.push(["warn", "Escribe el total de metros en TOTALES."]);
   // Tiempos improductivos: solo minutos enteros (ej. 30, no 0,5 ni 1:30) y ninguno mayor que el tiempo trabajado.
   const tiemposRaros = [...document.querySelectorAll("#causasTiempo input")].filter(i => i.value.trim() !== "" && !/^\d+$/.test(i.value.trim()));
